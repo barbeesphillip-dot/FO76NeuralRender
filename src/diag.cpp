@@ -21,6 +21,7 @@ struct Pass {
     std::vector<Tex> rts;
     Tex ds;
     unsigned draws = 0;
+    unsigned dispatches = 0;
 };
 
 enum State { Idle = 0, Armed = 1, Capturing = 2 };
@@ -32,6 +33,12 @@ Tex g_bb;
 unsigned long long g_frame = 0;
 int g_captureNo = 0;
 bool g_keyWasDown = false;
+const char* const kDrawKinds[] = { "DrawIndexed", "Draw", "DrawIndexedInstanced", "DrawInstanced",
+                                   "DrawAuto", "DrawIndexedInstancedIndirect", "DrawInstancedIndirect" };
+unsigned g_capDraws[7] = {};
+unsigned g_capDispatch = 0;
+unsigned g_capOtherCtx = 0;    // draws issued on some other context during the capture
+unsigned g_capNoPass = 0;      // draws before the first render-target change
 
 Tex Describe(ID3D11View* view) {
     Tex t;
@@ -77,6 +84,13 @@ const char* FmtName(DXGI_FORMAT f) {
     case DXGI_FORMAT_D32_FLOAT_S8X24_UINT: return "D32_FLOAT_S8X24_UINT";
     case DXGI_FORMAT_R32G8X24_TYPELESS:    return "R32G8X24_TYPELESS";
     case DXGI_FORMAT_D16_UNORM:            return "D16_UNORM";
+    case DXGI_FORMAT_R16G16B16A16_TYPELESS: return "R16G16B16A16_TYPELESS";
+    case DXGI_FORMAT_R32G32_TYPELESS:      return "R32G32_TYPELESS";
+    case DXGI_FORMAT_R10G10B10A2_TYPELESS: return "R10G10B10A2_TYPELESS";
+    case DXGI_FORMAT_R16G16_TYPELESS:      return "R16G16_TYPELESS";
+    case DXGI_FORMAT_R8G8_TYPELESS:        return "R8G8_TYPELESS";
+    case DXGI_FORMAT_R16_TYPELESS:         return "R16_TYPELESS";
+    case DXGI_FORMAT_R8_TYPELESS:          return "R8_TYPELESS";
     default: {
         static char buf[16];
         snprintf(buf, sizeof(buf), "fmt#%d", static_cast<int>(f));
@@ -86,8 +100,9 @@ const char* FmtName(DXGI_FORMAT f) {
 }
 
 bool IsMotionVectorFormat(DXGI_FORMAT f) {
-    return f == DXGI_FORMAT_R16G16_FLOAT || f == DXGI_FORMAT_R16G16_SNORM ||
-           f == DXGI_FORMAT_R32G32_FLOAT || f == DXGI_FORMAT_R16G16_UNORM;
+    return f == DXGI_FORMAT_R16G16_TYPELESS || f == DXGI_FORMAT_R16G16_FLOAT ||
+           f == DXGI_FORMAT_R16G16_SNORM || f == DXGI_FORMAT_R16G16_UNORM ||
+           f == DXGI_FORMAT_R32G32_TYPELESS || f == DXGI_FORMAT_R32G32_FLOAT;
 }
 
 void WriteReport() {
@@ -108,7 +123,7 @@ void WriteReport() {
     for (size_t i = 0; i < g_passes.size(); ++i) {
         const Pass& p = g_passes[i];
         bool writesBB = false;
-        fprintf(f, "#%04zu draws=%-5u", i, p.draws);
+        fprintf(f, "#%04zu draws=%-5u cs=%-3u", i, p.draws, p.dispatches);
         for (size_t k = 0; k < p.rts.size(); ++k) {
             const Tex& t = p.rts[k];
             if (!t.ptr) continue;
@@ -124,9 +139,16 @@ void WriteReport() {
 
     // Summary
     fprintf(f, "\n==== Summary ====\n");
+    fprintf(f, "Draw calls seen this frame:");
+    for (int k = 0; k < 7; ++k) if (g_capDraws[k]) fprintf(f, " %s=%u", kDrawKinds[k], g_capDraws[k]);
+    fprintf(f, "\n  compute dispatches=%u, draws on other contexts=%u, draws before first pass=%u\n",
+            g_capDispatch, g_capOtherCtx, g_capNoPass);
+    if (drawsBySize.empty())   // no draws counted: fall back to how often each size is bound
+        for (const Pass& p : g_passes)
+            for (const Tex& t : p.rts) if (t.ptr && t.ptr != g_bb.ptr) drawsBySize[{t.w, t.h}] += 1;
     std::pair<UINT, UINT> renderSize{0, 0}; unsigned best = 0;
     for (auto& kv : drawsBySize) if (kv.second > best) { best = kv.second; renderSize = kv.first; }
-    fprintf(f, "Likely 3D render size: %ux%u (%u draws)\n", renderSize.first, renderSize.second, best);
+    fprintf(f, "Likely 3D render size: %ux%u (score %u)\n", renderSize.first, renderSize.second, best);
     fprintf(f, "First pass that writes the backbuffer: #%04d (HUD/UI usually draws from here on)\n", firstBackbufferPass);
 
     std::map<void*, Tex> mv, depth;
@@ -142,6 +164,15 @@ void WriteReport() {
     fprintf(f, "Depth buffers (by draw count):\n");
     for (auto& kv : depth)
         fprintf(f, "  %p %ux%u %s draws=%u\n", kv.first, kv.second.w, kv.second.h, FmtName(kv.second.fmt), depthDraws[kv.first]);
+    // Last full-size colour pass before the backbuffer: where the game's TAA most likely resolves.
+    for (int i = firstBackbufferPass - 1; i >= 0; --i) {
+        const Pass& p = g_passes[static_cast<size_t>(i)];
+        if (!p.rts.empty() && p.rts[0].ptr && p.rts[0].w == renderSize.first && p.rts[0].h == renderSize.second &&
+            (p.rts[0].fmt == DXGI_FORMAT_R8G8B8A8_TYPELESS || p.rts.size() > 1)) {
+            fprintf(f, "Likely TAA resolve (DLSS hook point): pass #%04d\n", i);
+            break;
+        }
+    }
     fclose(f);
     nr::Log("Frame capture %d written: %zu passes -> %ls", g_captureNo, g_passes.size(), path.c_str());
 }
@@ -174,6 +205,9 @@ void OnPresent(IDXGISwapChain* sc) {
             g_bb.ptr = bb; g_bb.w = d.Width; g_bb.h = d.Height; g_bb.fmt = d.Format;
             bb->Release();
         }
+        for (unsigned& d : g_capDraws) d = 0;
+        g_capDispatch = g_capOtherCtx = g_capNoPass = 0;
+        nr::VerifyHooks();
         g_state = Capturing;
         return;
     }
@@ -198,10 +232,20 @@ void OnSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView
     g_passes.push_back(std::move(p));
 }
 
-void OnDraw(ID3D11DeviceContext* ctx) {
+void OnDraw(ID3D11DeviceContext* ctx, int kind) {
+    if (g_state.load(std::memory_order_relaxed) != Capturing) return;
+    std::lock_guard<std::mutex> lk(g_mx);
+    if (ctx != g_imm) { ++g_capOtherCtx; return; }
+    if (kind >= 0 && kind < 7) ++g_capDraws[kind];
+    if (g_passes.empty()) ++g_capNoPass;
+    else ++g_passes.back().draws;
+}
+
+void OnDispatch(ID3D11DeviceContext* ctx) {
     if (g_state.load(std::memory_order_relaxed) != Capturing || ctx != g_imm) return;
     std::lock_guard<std::mutex> lk(g_mx);
-    if (!g_passes.empty()) ++g_passes.back().draws;
+    ++g_capDispatch;
+    if (!g_passes.empty()) ++g_passes.back().dispatches;
 }
 
 } // namespace nr::diag

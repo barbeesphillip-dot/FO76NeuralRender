@@ -18,6 +18,9 @@ std::wstring g_logDir;
 constexpr sl::Feature kFeatureDLSS_NR = static_cast<sl::Feature>(1004);
 
 void SlLog(sl::LogType type, const char* msg) {
+    // Streamline/NGX info messages run to hundreds of lines; keep warnings and errors
+    // unless VerboseLog=1.
+    if (type == sl::LogType::eInfo && !nr::Cfg().verboseLog) return;
     nr::Log("[Streamline:%d] %s", static_cast<int>(type), msg);
 }
 
@@ -39,8 +42,23 @@ namespace nr::sl_bridge {
 
 bool PreDeviceInit() {
     const std::wstring dir = AddonDir();
-    if (!LoadLibraryW((dir + L"\\sl.interposer.dll").c_str())) {
-        Log("Streamline: sl.interposer.dll not found in %ls - DLSS disabled", dir.c_str());
+    // Report which runtime files are actually present (Game Pass folders can block copies).
+    const wchar_t* files[] = { L"sl.interposer.dll", L"sl.common.dll", L"sl.dlss.dll", L"nvngx_dlss.dll" };
+    for (const wchar_t* f : files) {
+        const DWORD attr = GetFileAttributesW((dir + L"\\" + f).c_str());
+        Log("  %ls: %s", f, attr == INVALID_FILE_ATTRIBUTES ? "MISSING" : "present");
+    }
+    // Resolve the interposer's own dependencies from its folder, not just the game folder.
+    const std::wstring interposer = dir + L"\\sl.interposer.dll";
+    HMODULE m = LoadLibraryExW(interposer.c_str(), nullptr,
+                               LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!m) m = LoadLibraryExW(interposer.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!m) {
+        const DWORD err = GetLastError();
+        Log("Streamline: could not load %ls (Windows error %lu%s) - DLSS disabled", interposer.c_str(), err,
+            err == ERROR_MOD_NOT_FOUND ? ": file or one of its dependencies missing" :
+            err == ERROR_ACCESS_DENIED ? ": access denied" :
+            err == ERROR_INVALID_IMAGE_HASH ? ": blocked by Windows code-integrity policy" : "");
         return false;
     }
     g_logDir = LogDir();

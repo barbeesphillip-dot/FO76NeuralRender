@@ -6,7 +6,7 @@
 #include <dxgi.h>
 #include <string>
 
-#define NR_VERSION "0.1.0"
+#define NR_VERSION "0.1.1"
 
 namespace nr {
 
@@ -34,6 +34,7 @@ void Log(const char* fmt, ...);
 
 // Hooks (hooks.cpp)
 void OnDeviceCreated(ID3D11Device* dev, ID3D11DeviceContext* ctx, IDXGISwapChain* sc);
+void VerifyHooks();
 
 // Diagnostics (diag.cpp)
 namespace diag {
@@ -41,7 +42,8 @@ void OnPresent(IDXGISwapChain* sc);
 void OnResize(UINT w, UINT h, DXGI_FORMAT fmt);
 void OnSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
                         ID3D11DepthStencilView* dsv);
-void OnDraw(ID3D11DeviceContext* ctx);
+void OnDraw(ID3D11DeviceContext* ctx, int kind);   // kind: index into kDrawKinds
+void OnDispatch(ID3D11DeviceContext* ctx);
 void SetImmediateContext(ID3D11DeviceContext* ctx);
 }
 

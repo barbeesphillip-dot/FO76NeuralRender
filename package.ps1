@@ -3,7 +3,7 @@
 param(
   [Parameter(Mandatory)] [string] $BuildDir,
   [string] $SlSdkDir = "",
-  [string] $Version = "0.1.0"
+  [string] $Version = "0.1.1"
 )
 $ErrorActionPreference = "Stop"
 $stage = Join-Path $PSScriptRoot "dist\stage"

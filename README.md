@@ -1,4 +1,4 @@
-# FO76 Neural Render (v0.1.0, Stage 1)
+# FO76 Neural Render (v0.1.1, Stage 1)
 
 A DLSS addon for Fallout 76, built toward DLSS 5 neural rendering, that never conflicts with xScal, ZFE or SFE.
 
@@ -15,7 +15,7 @@ Stage 2 uses those frame captures to feed DLSS/DLAA. Stage 3 switches on DLSS 5 
 
 ## Install with Fallout 76 Quick Configuration
 
-1. Get `FO76NeuralRender-0.1.0.zip` (see *Building* below).
+1. Get `FO76NeuralRender-0.1.1.zip` (see *Building* below).
 2. In Quick Configuration, open the mod manager and add the zip as a new mod.
 3. In that mod's details, set the install method to **Loose files** and the root directory to **`.`** (a single dot). The dot puts the files next to `Fallout76.exe` instead of in `Data`.
 4. Deploy.
