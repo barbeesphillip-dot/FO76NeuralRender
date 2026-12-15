@@ -1,0 +1,36 @@
+name: Build FO76 Neural Render
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download NVIDIA Streamline SDK (latest release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo NVIDIA-RTX/Streamline --pattern "*.zip" --dir sl_zip
+          $z = Get-ChildItem sl_zip\*.zip | Sort-Object Length -Descending | Select-Object -First 1
+          Write-Host "Using $($z.Name)"
+          Expand-Archive $z.FullName -DestinationPath sl_sdk
+
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DSL_SDK_DIR="${{ github.workspace }}\sl_sdk"
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Package for Quick Configuration
+        shell: pwsh
+        run: ./package.ps1 -BuildDir build\Release -SlSdkDir sl_sdk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FO76NeuralRender
+          path: dist/FO76NeuralRender-*.zip
